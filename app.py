@@ -15,7 +15,7 @@ import seaborn as sns
 import streamlit as st
 
 sys.path.append(str(Path(__file__).resolve().parent / "src"))
-from data_pipeline import build_dataset, TARGET  # noqa: E402
+from data_pipeline import build_dataset, load_raw, clean, engineer_features, TARGET 
 
 ROOT = Path(__file__).resolve().parent
 MODEL_PATH = ROOT / "models" / "churn_model.joblib"
@@ -29,6 +29,11 @@ sns.set_theme(style="whitegrid")
 def load_data():
     return build_dataset()
 
+@st.cache_data
+def load_raw_data():
+  
+    return clean(load_raw())
+
 
 @st.cache_resource
 def load_model():
@@ -36,6 +41,7 @@ def load_model():
 
 
 df = load_data()
+df_raw = load_raw_data()
 model = load_model()
 
 st.title("Telco Customer Churn — Analysis & Prediction")
@@ -64,7 +70,7 @@ with tab_overview:
     )
     st.dataframe(df.drop(columns=["customerID"]).head(20), use_container_width=True)
 
-# ----------------------------------------------------------------- EDA
+# ----------------------------------------------------------------- Exploratory Data Analysis
 with tab_eda:
     st.subheader("What drives churn?")
 
@@ -108,12 +114,20 @@ with tab_eda:
     sns.heatmap(df[numeric_cols].corr(), cmap="coolwarm", center=0, ax=ax, annot=False)
     st.pyplot(fig)
 
+
+
+
+
+
+
+
+
 # ----------------------------------------------------------------- Predict
 with tab_predict:
     st.subheader("Score a hypothetical customer")
     st.caption("Fill in the customer's profile and get a churn-risk prediction from the trained model.")
 
-    input_cols = df.drop(columns=["customerID", TARGET]).columns
+    input_cols = df_raw.drop(columns=["customerID", TARGET]).columns
     user_input = {}
 
     c1, c2, c3 = st.columns(3)
@@ -121,7 +135,7 @@ with tab_predict:
 
     for i, col in enumerate(input_cols):
         target_col = columns_cycle[i % 3]
-        series = df[col]
+        series = df_raw[col]
         with target_col:
             if pd.api.types.is_numeric_dtype(series):
                 lo, hi = float(series.min()), float(series.max())
@@ -133,13 +147,22 @@ with tab_predict:
 
 
     if st.button("Predict churn risk", type="primary"):
-        input_df = pd.DataFrame([user_input])
-        proba = model.predict_proba(input_df)[0, 1]
+        raw_input_df = pd.DataFrame([user_input])
+        engineered_input_df = engineer_features(raw_input_df)
+        proba = model.predict_proba(engineered_input_df)[0, 1]
+
         st.metric("Predicted churn probability", f"{proba:.1%}")
         if proba > 0.5:
             st.error("High risk — this customer profile is likely to churn.")
         else:
             st.success("Low risk — this customer profile is likely to stay.")
+        with st.expander("See the derived features used for this prediction"):
+            derived_cols = ["tenure_bucket", "avg_monthly_spend", "charge_delta","n_addon_services", "has_internet", "is_month_to_month"]
+            st.dataframe(engineered_input_df[derived_cols], use_container_width=True)
+
+
+
+
 
 # ----------------------------------------------------------------- Model
 with tab_model:
